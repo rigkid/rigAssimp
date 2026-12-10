@@ -10,6 +10,7 @@
 #include "core/RigKitEngine.h"
 #include "core/pack/MPack.h"
 #include "core/util/AppPaths.h"
+#include "packs/rig3D/src/rig3D.h"
 #include "packs/rigAssimp/src/AssimpIO.h"
 #include "packs/rigAssimp/src/rigAssimp.h"
 #include "packs/rigComponent/src/CCamera.h"
@@ -94,6 +95,7 @@ void LoadApp::setup() {
 	}
 	packs->registerPack(std::make_shared<rigkit::rigComponent>());
 	packs->registerPack(std::make_shared<rigkit::rigSystems>());
+	packs->registerPack(std::make_shared<rigkit::rig3D>());
 	packs->registerPack(std::make_shared<rigkit::rigRender3D>());
 	packs->registerPack(std::make_shared<rigkit::rigAssimp>());
 	packs->initAll();
@@ -153,7 +155,8 @@ void LoadApp::setup() {
 			list += ext;
 		}
 		spdlog::info("load - drop a mesh on the window ({})", list);
-		spdlog::info("load - orbit: MMB or Alt+LMB; pan: Shift+MMB or Alt+MMB; dolly: Alt+RMB / wheel; F frames");
+		spdlog::info("load - orbit: MMB or Alt+LMB; pan: Shift+MMB or Alt+MMB; dolly: Alt+RMB / "
+					 "wheel; F frames");
 	}
 	consumeDrops();
 }
@@ -193,13 +196,13 @@ void LoadApp::openMeshes(const std::vector<std::string>& paths) {
 		}
 		const auto fill = kFills[i % (sizeof(kFills) / sizeof(kFills[0]))];
 		rig::assimp::IoResult io;
-		auto e = rig::assimp::makeMeshFromFile(*ecs, path.string(),
-											  rig::fill(fill.x, fill.y, fill.z),
-											  path.stem().string(), &io);
+		auto e = rig::assimp::makeMeshFromFile(
+			*ecs, path.string(), rig::fill(fill.x, fill.y, fill.z), path.stem().string(), &io);
 		logIo("open", path, io);
 		if (e == entt::null) {
 			if (isStepPath(path)) {
-				spdlog::warn("[load] Assimp only reads IFC-flavoured STEP; export STL / OBJ / glTF");
+				spdlog::warn(
+					"[load] Assimp only reads IFC-flavoured STEP; export STL / OBJ / glTF");
 			}
 			continue;
 		}
