@@ -10,10 +10,10 @@
 #include <string>
 #include <vector>
 
+#include "ecs/MEcs.h"
 #include "CDrawStyle.h"
 #include "CMesh.h"
 #include "CRenderMaterial.h"
-#include "ecs/MEcs.h"
 
 namespace rig {
 namespace assimp {
@@ -25,27 +25,41 @@ struct IoResult {
 };
 
 /**
- * @brief Factors read from the file's first shaded material.
+ * @brief Factors read from one Assimp / glTF material.
  * @details `present` is false when the file has no color, metal, roughness, or
- * texture key. `albedoPath` is empty when there is no external image (`*N`
- * embedded textures are skipped).
+ * texture key. Map paths are empty when missing. Embedded `*N` textures are
+ * extracted beside the model under `.rigkit-assimp/`.
  */
 struct MaterialFile {
 	bool present = false;
 	rigkit::ecs::CRenderMaterial material;
 	std::string albedoPath;
+	std::string normalPath;
+	std::string metallicRoughnessPath;
+	std::string occlusionPath;
+	std::string emissivePath;
+};
+
+/** @brief One triangulated mesh part plus its material (multi-material files). */
+struct MeshPart {
+	rigkit::ecs::CMesh mesh;
+	MaterialFile material;
 };
 
 /**
- * @brief Load a mesh file via Assimp into a triangle `CMesh`.
- * @details Triangulates and bakes node transforms (`PreTransformVertices`).
- * Fills `texcoords` when present. Diffuse becomes `faceColors` when set.
- * When @p outMaterial is set, the first glTF / Assimp PBR or diffuse material is
- * copied there (base color, metallic, roughness, emissive, external albedo path).
- * Formats depend on the Assimp build (OBJ / FBX / glTF / COLLADA / STL / PLY by default).
- * @param path File path.
+ * @brief Load every triangle mesh as its own part (keeps per-mesh materials).
+ * @details Triangulates, smooth-normals, tangent space, and bakes node
+ * transforms. Formats depend on the Assimp build.
  */
-IoResult load(const std::string& path, rigkit::ecs::CMesh& outMesh, MaterialFile* outMaterial = nullptr);
+IoResult loadParts(const std::string& path, std::vector<MeshPart>& outParts);
+
+/**
+ * @brief Load a mesh file via Assimp into one merged triangle `CMesh`.
+ * @details Same post-process as `loadParts`, then concatenates parts. When
+ * @p outMaterial is set, the first shaded material is copied there.
+ */
+IoResult load(const std::string& path, rigkit::ecs::CMesh& outMesh,
+			  MaterialFile* outMaterial = nullptr);
 
 /**
  * @brief Extensions this Assimp build can import, lowercase, no dot (`stl`, `obj`).
@@ -59,10 +73,12 @@ std::vector<std::string> supportedExtensions();
 bool isSupportedPath(const std::string& path);
 
 /**
- * @brief Load via Assimp and spawn `CTransform` + `CMesh` + `CDrawStyle`.
- * @details Adds `CRenderMaterial` when the file has shading factors. An external
- * albedo image becomes a `CAssetRef` entity named `<name>-albedo`.
- * @return Entity id, or `entt::null` on failure (see `outResult`).
+ * @brief Load via Assimp and spawn mesh entities.
+ * @details One material => one `CTransform` + `CMesh` + `CDrawStyle` (+ maps).
+ * Several materials => a `CGroup` root named @p name and one child mesh per
+ * part (`name-0`, …). External and extracted embedded images become
+ * `CAssetRef` entities.
+ * @return Root entity id, or `entt::null` on failure (see `outResult`).
  */
 entt::entity makeMeshFromFile(rigkit::MEcs& ecs, const std::string& path,
 							  const rigkit::ecs::CDrawStyle& style = {},

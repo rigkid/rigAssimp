@@ -18,7 +18,7 @@ auto e = rig::assimp::makeMeshFromFile(ecs, "model.gltf", rig::fill(1,1,1), "thi
 if (rig::assimp::isSupportedPath(path)) { /* drop / open */ }
 ```
 
-Triangulates and bakes node transforms. Fills `texcoords` when present. Diffuse materials become `faceColors` when set. Skipped non-triangle meshes are reported in `IoResult::warning`. `supportedExtensions()` / `isSupportedPath()` report what this Assimp build can import - the load example opens a drop of any of those.
+Triangulates, smooth-normals, tangent space, and bakes node transforms. Fills `texcoords` / `normals` / `tangents` when present. glTF PBR factors and map paths (albedo, normal, metallic-roughness, occlusion, emissive) land on `MaterialFile`; embedded `*N` textures extract beside the model under `.rigkit-assimp/`. Multi-material files become a `CGroup` root with one child mesh per part via `makeMeshFromFile`. Diffuse face colours still fill `CMesh::faceColors` when set. Skipped non-triangle meshes are reported in `IoResult::warning`.
 
 Default FetchContent importers: OBJ, FBX, glTF, COLLADA, STL, PLY. Prefer a system / vcpkg Assimp when present (`find_package(assimp CONFIG)` / `libassimp-dev`).
 

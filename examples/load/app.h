@@ -1,9 +1,9 @@
 #pragma once
-#include "core/U_core.h"
-#include "OrbitNav.h"
 #include <entt/entt.hpp>
 #include <string>
 #include <vector>
+#include "core/U_core.h"
+#include "OrbitNav.h"
 
 class LoadApp : public rigkit::IApp {
   public:
@@ -18,6 +18,7 @@ class LoadApp : public rigkit::IApp {
 	void draw() override {}
 
 	void addWheel(float y);
+	void addDroppedPath(std::string path);
 
   private:
 	void consumeDrops();

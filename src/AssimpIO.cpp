@@ -9,7 +9,10 @@
 #include <assimp/scene.h>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 
 namespace rig {
 namespace assimp {
@@ -26,7 +29,117 @@ glm::vec4 diffuseColor(const aiMaterial* mat) {
 	return {c.r, c.g, c.b, c.a};
 }
 
-void readMaterial(const aiMaterial* mat, const std::filesystem::path& file, MaterialFile& out) {
+bool writeBytes(const std::filesystem::path& path, const void* data, size_t bytes) {
+	std::error_code ec;
+	std::filesystem::create_directories(path.parent_path(), ec);
+	std::ofstream out(path, std::ios::binary);
+	if (!out) {
+		return false;
+	}
+	out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(bytes));
+	return static_cast<bool>(out);
+}
+
+bool writeTgaRgba(const std::filesystem::path& path, int w, int h, const aiTexel* texels) {
+	if (w <= 0 || h <= 0 || !texels) {
+		return false;
+	}
+	std::error_code ec;
+	std::filesystem::create_directories(path.parent_path(), ec);
+	std::ofstream out(path, std::ios::binary);
+	if (!out) {
+		return false;
+	}
+	unsigned char hdr[18] = {};
+	hdr[2] = 2; // uncompressed true-color
+	hdr[12] = static_cast<unsigned char>(w & 0xff);
+	hdr[13] = static_cast<unsigned char>((w >> 8) & 0xff);
+	hdr[14] = static_cast<unsigned char>(h & 0xff);
+	hdr[15] = static_cast<unsigned char>((h >> 8) & 0xff);
+	hdr[16] = 32;
+	hdr[17] = 0x28; // origin top-left, 8-bit alpha
+	out.write(reinterpret_cast<const char*>(hdr), 18);
+	const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+	for (size_t i = 0; i < n; ++i) {
+		const aiTexel& t = texels[i];
+		const unsigned char bgra[4] = {t.b, t.g, t.r, t.a};
+		out.write(reinterpret_cast<const char*>(bgra), 4);
+	}
+	return static_cast<bool>(out);
+}
+
+std::string extractEmbedded(const aiScene* scene, const std::filesystem::path& modelFile,
+							const std::string& raw) {
+	if (!scene || raw.empty() || raw.front() != '*') {
+		return {};
+	}
+	char* end = nullptr;
+	const long idx = std::strtol(raw.c_str() + 1, &end, 10);
+	if (end == raw.c_str() + 1 || idx < 0 || static_cast<unsigned>(idx) >= scene->mNumTextures) {
+		return {};
+	}
+	const aiTexture* tex = scene->mTextures[idx];
+	if (!tex) {
+		return {};
+	}
+
+	std::string ext = "tga";
+	if (tex->mHeight == 0 && tex->achFormatHint[0] != '\0') {
+		ext.clear();
+		for (int i = 0; i < 8 && tex->achFormatHint[i] != '\0'; ++i) {
+			ext.push_back(
+				static_cast<char>(std::tolower(static_cast<unsigned char>(tex->achFormatHint[i]))));
+		}
+		if (ext.empty()) {
+			ext = "bin";
+		}
+	}
+	const std::filesystem::path outPath =
+		modelFile.parent_path() / ".rigkit-assimp" / ("emb-" + std::to_string(idx) + "." + ext);
+	if (std::filesystem::exists(outPath)) {
+		return outPath.lexically_normal().string();
+	}
+	bool ok = false;
+	if (tex->mHeight == 0) {
+		ok = writeBytes(outPath, tex->pcData, static_cast<size_t>(tex->mWidth));
+	} else {
+		ok = writeTgaRgba(outPath, static_cast<int>(tex->mWidth), static_cast<int>(tex->mHeight),
+						  tex->pcData);
+	}
+	if (!ok) {
+		return {};
+	}
+	return outPath.lexically_normal().string();
+}
+
+std::string resolveTexturePath(const aiScene* scene, const std::filesystem::path& file,
+							   const aiString& tex) {
+	const std::string raw = tex.C_Str();
+	if (raw.empty()) {
+		return {};
+	}
+	if (raw.front() == '*') {
+		return extractEmbedded(scene, file, raw);
+	}
+	std::filesystem::path image(raw);
+	if (image.is_relative()) {
+		image = file.parent_path() / image;
+	}
+	return image.lexically_normal().string();
+}
+
+bool tryTexture(const aiScene* scene, const aiMaterial* mat, const std::filesystem::path& file,
+				aiTextureType type, std::string& outPath) {
+	aiString tex;
+	if (!mat || mat->GetTexture(type, 0, &tex) != AI_SUCCESS || tex.length == 0) {
+		return false;
+	}
+	outPath = resolveTexturePath(scene, file, tex);
+	return !outPath.empty();
+}
+
+void readMaterial(const aiScene* scene, const aiMaterial* mat, const std::filesystem::path& file,
+				  MaterialFile& out) {
 	out = {};
 	if (!mat) {
 		return;
@@ -38,6 +151,7 @@ void readMaterial(const aiMaterial* mat, const std::filesystem::path& file, Mate
 		out.material.albedoR = base.r;
 		out.material.albedoG = base.g;
 		out.material.albedoB = base.b;
+		out.material.alpha = base.a;
 		out.present = true;
 		gotAlbedo = true;
 	}
@@ -48,6 +162,7 @@ void readMaterial(const aiMaterial* mat, const std::filesystem::path& file, Mate
 			out.material.albedoR = diffuse.r;
 			out.material.albedoG = diffuse.g;
 			out.material.albedoB = diffuse.b;
+			out.material.alpha = diffuse.a;
 			out.present = true;
 		}
 	}
@@ -74,49 +189,180 @@ void readMaterial(const aiMaterial* mat, const std::filesystem::path& file, Mate
 		out.present = true;
 	}
 
-	aiString tex;
-	bool gotTex = false;
-	if (mat->GetTexture(aiTextureType_BASE_COLOR, 0, &tex) == AI_SUCCESS) {
-		gotTex = true;
+	float opacity = 1.f;
+	if (mat->Get(AI_MATKEY_OPACITY, opacity) == AI_SUCCESS && opacity < 0.999f) {
+		out.material.alpha = opacity;
+		out.material.alphaMode = rigkit::ecs::CRenderMaterial::AlphaMode::Blend;
+		out.present = true;
 	}
-	if (!gotTex && mat->GetTexture(aiTextureType_DIFFUSE, 0, &tex) == AI_SUCCESS) {
-		gotTex = true;
+#ifdef AI_MATKEY_GLTF_ALPHAMODE
+	aiString alphaMode;
+	if (mat->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == AI_SUCCESS) {
+		const std::string mode = alphaMode.C_Str();
+		if (mode == "MASK") {
+			out.material.alphaMode = rigkit::ecs::CRenderMaterial::AlphaMode::Mask;
+			out.present = true;
+		} else if (mode == "BLEND") {
+			out.material.alphaMode = rigkit::ecs::CRenderMaterial::AlphaMode::Blend;
+			out.present = true;
+		}
 	}
-	if (!gotTex || tex.length == 0) {
+#endif
+#ifdef AI_MATKEY_GLTF_ALPHACUTOFF
+	float cutoff = 0.5f;
+	if (mat->Get(AI_MATKEY_GLTF_ALPHACUTOFF, cutoff) == AI_SUCCESS) {
+		out.material.alphaCutoff = cutoff;
+		out.present = true;
+	}
+#endif
+	int twoSided = 0;
+	if (mat->Get(AI_MATKEY_TWOSIDED, twoSided) == AI_SUCCESS && twoSided != 0) {
+		out.material.doubleSided = true;
+		out.present = true;
+	}
+
+	if (tryTexture(scene, mat, file, aiTextureType_BASE_COLOR, out.albedoPath) ||
+		tryTexture(scene, mat, file, aiTextureType_DIFFUSE, out.albedoPath)) {
+		out.present = true;
+	}
+	if (tryTexture(scene, mat, file, aiTextureType_NORMALS, out.normalPath) ||
+		tryTexture(scene, mat, file, aiTextureType_HEIGHT, out.normalPath)) {
+		out.present = true;
+	}
+	if (tryTexture(scene, mat, file, aiTextureType_METALNESS, out.metallicRoughnessPath) ||
+#ifdef aiTextureType_DIFFUSE_ROUGHNESS
+		tryTexture(scene, mat, file, aiTextureType_DIFFUSE_ROUGHNESS, out.metallicRoughnessPath) ||
+#endif
+		tryTexture(scene, mat, file, aiTextureType_UNKNOWN, out.metallicRoughnessPath)) {
+		out.present = true;
+	}
+	if (tryTexture(scene, mat, file, aiTextureType_LIGHTMAP, out.occlusionPath)
+#ifdef aiTextureType_AMBIENT_OCCLUSION
+		|| tryTexture(scene, mat, file, aiTextureType_AMBIENT_OCCLUSION, out.occlusionPath)
+#endif
+	) {
+		out.present = true;
+	}
+	if (tryTexture(scene, mat, file, aiTextureType_EMISSIVE, out.emissivePath)) {
+		out.present = true;
+	}
+}
+
+void appendMeshPart(const aiMesh* mesh, const aiMaterial* mat, const aiScene* scene,
+					const std::filesystem::path& filePath, MeshPart& part, bool& anyUv,
+					bool& anyColor, bool& anyNormal, bool& anyTangent) {
+	part = {};
+	part.mesh.mode = rigkit::ecs::CMesh::Mode::Triangles;
+	readMaterial(scene, mat, filePath, part.material);
+	const glm::vec4 faceCol = diffuseColor(mat);
+	aiColor4D probe(1.f, 1.f, 1.f, 1.f);
+	if (mat && mat->Get(AI_MATKEY_COLOR_DIFFUSE, probe) == AI_SUCCESS) {
+		anyColor = true;
+	}
+
+	const bool hasUv = mesh->HasTextureCoords(0);
+	const bool hasN = mesh->HasNormals();
+	const bool hasT = mesh->HasTangentsAndBitangents();
+
+	for (unsigned fi = 0; fi < mesh->mNumFaces; ++fi) {
+		const aiFace& face = mesh->mFaces[fi];
+		if (face.mNumIndices != 3) {
+			continue;
+		}
+		part.mesh.faceColors.push_back(faceCol);
+		for (unsigned v = 0; v < 3; ++v) {
+			const unsigned idx = face.mIndices[v];
+			if (idx >= mesh->mNumVertices) {
+				continue;
+			}
+			const aiVector3D& p = mesh->mVertices[idx];
+			part.mesh.positions.push_back({p.x, p.y, p.z});
+			if (hasUv) {
+				const aiVector3D& uv = mesh->mTextureCoords[0][idx];
+				part.mesh.texcoords.push_back({uv.x, uv.y});
+				anyUv = true;
+			} else {
+				part.mesh.texcoords.push_back({0.f, 0.f});
+			}
+			if (hasN) {
+				const aiVector3D& n = mesh->mNormals[idx];
+				part.mesh.normals.push_back({n.x, n.y, n.z});
+				anyNormal = true;
+			} else {
+				part.mesh.normals.push_back({0.f, 1.f, 0.f});
+			}
+			if (hasT) {
+				const aiVector3D& t = mesh->mTangents[idx];
+				const aiVector3D& b = mesh->mBitangents[idx];
+				const aiVector3D& n = hasN ? mesh->mNormals[idx] : aiVector3D(0.f, 1.f, 0.f);
+				const glm::vec3 nn{n.x, n.y, n.z};
+				const glm::vec3 tt{t.x, t.y, t.z};
+				const glm::vec3 bb{b.x, b.y, b.z};
+				const float hand = glm::dot(glm::cross(nn, tt), bb) < 0.f ? -1.f : 1.f;
+				part.mesh.tangents.push_back({t.x, t.y, t.z, hand});
+				anyTangent = true;
+			} else {
+				part.mesh.tangents.push_back({1.f, 0.f, 0.f, 1.f});
+			}
+		}
+	}
+
+	if (!anyUv) {
+		part.mesh.texcoords.clear();
+	}
+	if (!anyNormal) {
+		part.mesh.normals.clear();
+	}
+	if (!anyTangent) {
+		part.mesh.tangents.clear();
+	}
+	if (!anyColor) {
+		part.mesh.faceColors.clear();
+	}
+}
+
+entt::entity attachMap(rigkit::MEcs& ecs, const std::string& path, const std::string& imageName) {
+	if (path.empty()) {
+		return entt::null;
+	}
+	auto image = ecs.createEntity(imageName);
+	rigkit::ecs::CAssetRef ref;
+	ref.kind = rigkit::ecs::CAssetRef::Kind::Image;
+	ref.path = path;
+	ecs.addComponent(image, ref);
+	return image;
+}
+
+void applyMaterialMaps(rigkit::MEcs& ecs, entt::entity meshEntity, MaterialFile& materialFile,
+					   const std::string& name) {
+	if (!materialFile.present) {
 		return;
 	}
-	const std::string raw = tex.C_Str();
-	if (raw.empty() || raw.front() == '*') {
-		return;
-	}
-	std::filesystem::path image(raw);
-	if (image.is_relative()) {
-		image = file.parent_path() / image;
-	}
-	out.albedoPath = image.lexically_normal().string();
-	out.present = true;
+	const std::string base = name.empty() ? "map" : name;
+	materialFile.material.albedoMap = attachMap(ecs, materialFile.albedoPath, base + "-albedo");
+	materialFile.material.normalMap = attachMap(ecs, materialFile.normalPath, base + "-normal");
+	materialFile.material.metallicRoughnessMap =
+		attachMap(ecs, materialFile.metallicRoughnessPath, base + "-mr");
+	materialFile.material.occlusionMap = attachMap(ecs, materialFile.occlusionPath, base + "-ao");
+	materialFile.material.emissiveMap =
+		attachMap(ecs, materialFile.emissivePath, base + "-emissive");
+	ecs.addComponent(meshEntity, materialFile.material);
 }
 
 } // namespace
 
-IoResult load(const std::string& path, rigkit::ecs::CMesh& outMesh, MaterialFile* outMaterial) {
+IoResult loadParts(const std::string& path, std::vector<MeshPart>& outParts) {
 	IoResult result;
-	outMesh = {};
-	outMesh.mode = rigkit::ecs::CMesh::Mode::Triangles;
-	if (outMaterial) {
-		*outMaterial = {};
-	}
-	MaterialFile firstMaterial;
-	bool haveMaterial = false;
-	const std::filesystem::path filePath(path);
+	outParts.clear();
 
 	Assimp::Importer importer;
 	const unsigned flags = aiProcess_Triangulate | aiProcess_PreTransformVertices |
 						   aiProcess_JoinIdenticalVertices | aiProcess_ImproveCacheLocality |
-						   aiProcess_GenSmoothNormals;
+						   aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace |
+						   aiProcess_GenUVCoords;
 	const aiScene* scene = importer.ReadFile(path, flags);
-	if (!scene || !scene->mRootNode ||
-		(scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) != 0 || !scene->HasMeshes()) {
+	if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) != 0 ||
+		!scene->HasMeshes()) {
 		result.error = importer.GetErrorString();
 		if (result.error.empty()) {
 			result.error = "Assimp failed to load mesh";
@@ -124,8 +370,7 @@ IoResult load(const std::string& path, rigkit::ecs::CMesh& outMesh, MaterialFile
 		return result;
 	}
 
-	bool anyUv = false;
-	bool anyColor = false;
+	const std::filesystem::path filePath(path);
 	unsigned usedMeshes = 0;
 	unsigned skippedMeshes = 0;
 
@@ -140,67 +385,24 @@ IoResult load(const std::string& path, rigkit::ecs::CMesh& outMesh, MaterialFile
 		if (scene->HasMaterials() && mesh->mMaterialIndex < scene->mNumMaterials) {
 			mat = scene->mMaterials[mesh->mMaterialIndex];
 		}
-		const glm::vec4 faceCol = diffuseColor(mat);
-		if (!haveMaterial) {
-			MaterialFile one;
-			readMaterial(mat, filePath, one);
-			if (one.present) {
-				firstMaterial = std::move(one);
-				haveMaterial = true;
-			}
-		}
-		aiColor4D probe(1.f, 1.f, 1.f, 1.f);
-		if (mat && mat->Get(AI_MATKEY_COLOR_DIFFUSE, probe) == AI_SUCCESS) {
-			anyColor = true;
-		}
 
-		const bool hasUv = mesh->HasTextureCoords(0);
-		unsigned facesAdded = 0;
-
-		for (unsigned fi = 0; fi < mesh->mNumFaces; ++fi) {
-			const aiFace& face = mesh->mFaces[fi];
-			if (face.mNumIndices != 3) {
-				continue;
-			}
-			outMesh.faceColors.push_back(faceCol);
-			for (unsigned v = 0; v < 3; ++v) {
-				const unsigned idx = face.mIndices[v];
-				if (idx >= mesh->mNumVertices) {
-					continue;
-				}
-				const aiVector3D& p = mesh->mVertices[idx];
-				outMesh.positions.push_back({p.x, p.y, p.z});
-				if (hasUv) {
-					const aiVector3D& uv = mesh->mTextureCoords[0][idx];
-					outMesh.texcoords.push_back({uv.x, uv.y});
-					anyUv = true;
-				} else {
-					outMesh.texcoords.push_back({0.f, 0.f});
-				}
-			}
-			++facesAdded;
-		}
-
-		if (facesAdded > 0) {
-			++usedMeshes;
-		} else {
+		MeshPart part;
+		bool anyUv = false;
+		bool anyColor = false;
+		bool anyNormal = false;
+		bool anyTangent = false;
+		appendMeshPart(mesh, mat, scene, filePath, part, anyUv, anyColor, anyNormal, anyTangent);
+		if (part.mesh.positions.empty()) {
 			++skippedMeshes;
+			continue;
 		}
+		outParts.push_back(std::move(part));
+		++usedMeshes;
 	}
 
-	if (!anyUv) {
-		outMesh.texcoords.clear();
-	}
-	if (!anyColor) {
-		outMesh.faceColors.clear();
-	}
-
-	if (outMesh.positions.empty()) {
+	if (outParts.empty()) {
 		result.error = "Assimp scene contained no triangle faces";
 		return result;
-	}
-	if (outMaterial && haveMaterial) {
-		*outMaterial = std::move(firstMaterial);
 	}
 
 	result.ok = true;
@@ -209,6 +411,86 @@ IoResult load(const std::string& path, rigkit::ecs::CMesh& outMesh, MaterialFile
 		std::snprintf(buf, sizeof(buf), "used %u mesh(es), skipped %u non-triangle mesh(es)",
 					  usedMeshes, skippedMeshes);
 		result.warning = buf;
+	}
+	return result;
+}
+
+IoResult load(const std::string& path, rigkit::ecs::CMesh& outMesh, MaterialFile* outMaterial) {
+	outMesh = {};
+	outMesh.mode = rigkit::ecs::CMesh::Mode::Triangles;
+	if (outMaterial) {
+		*outMaterial = {};
+	}
+
+	std::vector<MeshPart> parts;
+	IoResult result = loadParts(path, parts);
+	if (!result.ok) {
+		return result;
+	}
+
+	bool anyUv = false;
+	bool anyColor = false;
+	bool anyNormal = false;
+	bool anyTangent = false;
+	bool haveMaterial = false;
+	MaterialFile firstMaterial;
+
+	for (auto& part : parts) {
+		if (!haveMaterial && part.material.present) {
+			firstMaterial = part.material;
+			haveMaterial = true;
+		}
+		if (!part.mesh.texcoords.empty()) {
+			anyUv = true;
+		}
+		if (!part.mesh.faceColors.empty()) {
+			anyColor = true;
+		}
+		if (!part.mesh.normals.empty()) {
+			anyNormal = true;
+		}
+		if (!part.mesh.tangents.empty()) {
+			anyTangent = true;
+		}
+	}
+
+	for (auto& part : parts) {
+		const size_t base = outMesh.positions.size();
+		outMesh.positions.insert(outMesh.positions.end(), part.mesh.positions.begin(),
+								 part.mesh.positions.end());
+		if (anyUv) {
+			if (part.mesh.texcoords.empty()) {
+				outMesh.texcoords.resize(outMesh.positions.size(), {0.f, 0.f});
+			} else {
+				outMesh.texcoords.insert(outMesh.texcoords.end(), part.mesh.texcoords.begin(),
+										 part.mesh.texcoords.end());
+			}
+		}
+		if (anyNormal) {
+			if (part.mesh.normals.empty()) {
+				outMesh.normals.resize(outMesh.positions.size(), {0.f, 1.f, 0.f});
+			} else {
+				outMesh.normals.insert(outMesh.normals.end(), part.mesh.normals.begin(),
+									   part.mesh.normals.end());
+			}
+		}
+		if (anyTangent) {
+			if (part.mesh.tangents.empty()) {
+				outMesh.tangents.resize(outMesh.positions.size(), {1.f, 0.f, 0.f, 1.f});
+			} else {
+				outMesh.tangents.insert(outMesh.tangents.end(), part.mesh.tangents.begin(),
+										part.mesh.tangents.end());
+			}
+		}
+		if (anyColor) {
+			outMesh.faceColors.insert(outMesh.faceColors.end(), part.mesh.faceColors.begin(),
+									  part.mesh.faceColors.end());
+		}
+		(void)base;
+	}
+
+	if (outMaterial && haveMaterial) {
+		*outMaterial = std::move(firstMaterial);
 	}
 	return result;
 }
@@ -255,13 +537,12 @@ bool isSupportedPath(const std::string& path) {
 entt::entity makeMeshFromFile(rigkit::MEcs& ecs, const std::string& path,
 							  const rigkit::ecs::CDrawStyle& style, const std::string& name,
 							  IoResult* outResult) {
-	rigkit::ecs::CMesh mesh;
-	MaterialFile materialFile;
-	IoResult loaded = load(path, mesh, &materialFile);
+	std::vector<MeshPart> parts;
+	IoResult loaded = loadParts(path, parts);
 	if (outResult) {
 		*outResult = loaded;
 	}
-	if (!loaded.ok) {
+	if (!loaded.ok || parts.empty()) {
 		return entt::null;
 	}
 
@@ -270,24 +551,23 @@ entt::entity makeMeshFromFile(rigkit::MEcs& ecs, const std::string& path,
 		draw = fill(1.f, 1.f, 1.f);
 	}
 
-	auto e = makeMesh(ecs, std::move(mesh.positions), std::move(mesh.indices), mesh.mode, draw,
-					  name);
-	auto& stored = ecs.getComponent<rigkit::ecs::CMesh>(e);
-	stored.faceColors = std::move(mesh.faceColors);
-	stored.texcoords = std::move(mesh.texcoords);
-	if (materialFile.present) {
-		if (!materialFile.albedoPath.empty()) {
-			const std::string imageName = name.empty() ? "albedo" : name + "-albedo";
-			auto image = ecs.createEntity(imageName);
-			rigkit::ecs::CAssetRef ref;
-			ref.kind = rigkit::ecs::CAssetRef::Kind::Image;
-			ref.path = materialFile.albedoPath;
-			ecs.addComponent(image, ref);
-			materialFile.material.albedoMap = image;
-		}
-		ecs.addComponent(e, materialFile.material);
+	auto spawnOne = [&](MeshPart& part, const std::string& entityName) {
+		auto e = makeMesh(ecs, std::move(part.mesh), draw, entityName);
+		applyMaterialMaps(ecs, e, part.material, entityName);
+		return e;
+	};
+
+	if (parts.size() == 1) {
+		return spawnOne(parts[0], name);
 	}
-	return e;
+
+	auto root = makeGroup(ecs, {0.f, 0.f, 0.f}, name.empty() ? "mesh" : name);
+	for (size_t i = 0; i < parts.size(); ++i) {
+		const std::string childName = (name.empty() ? "mesh" : name) + "-" + std::to_string(i);
+		auto child = spawnOne(parts[i], childName);
+		parentTo(ecs, child, root);
+	}
+	return root;
 }
 
 } // namespace assimp

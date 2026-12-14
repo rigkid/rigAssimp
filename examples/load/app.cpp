@@ -70,10 +70,26 @@ void onScroll(GLFWwindow* window, double /*x*/, double y) {
 	}
 }
 
+void onDrop(GLFWwindow* window, int count, const char** paths) {
+	auto* app = static_cast<LoadApp*>(glfwGetWindowUserPointer(window));
+	if (!app || !paths) {
+		return;
+	}
+	for (int i = 0; i < count; ++i) {
+		if (paths[i] && paths[i][0] != '\0') {
+			app->addDroppedPath(paths[i]);
+		}
+	}
+}
+
 } // namespace
 
 void LoadApp::addWheel(float y) {
 	m_wheel += y;
+}
+
+void LoadApp::addDroppedPath(std::string path) {
+	m_pendingDrops.push_back(std::move(path));
 }
 
 void LoadApp::parseCommandLineArgs(const rigkit::CommandLineArgs& args) {
@@ -146,6 +162,7 @@ void LoadApp::setup() {
 	if (auto* win = m_engine->getWindow()) {
 		glfwSetWindowUserPointer(win, this);
 		glfwSetScrollCallback(win, onScroll);
+		glfwSetDropCallback(win, onDrop);
 		const auto exts = rig::assimp::supportedExtensions();
 		std::string list;
 		for (const auto& ext : exts) {
@@ -162,11 +179,6 @@ void LoadApp::setup() {
 }
 
 void LoadApp::consumeDrops() {
-	if (m_engine) {
-		for (auto& path : m_engine->takeDroppedPaths()) {
-			m_pendingDrops.push_back(std::move(path));
-		}
-	}
 	if (m_pendingDrops.empty()) {
 		return;
 	}
