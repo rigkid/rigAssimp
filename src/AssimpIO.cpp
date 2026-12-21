@@ -570,5 +570,54 @@ entt::entity makeMeshFromFile(rigkit::MEcs& ecs, const std::string& path,
 	return root;
 }
 
+bool attachModel(rigkit::MEcs& ecs, entt::entity body, const std::string& path,
+				 IoResult* outResult) {
+	std::vector<MeshPart> parts;
+	IoResult loaded = loadParts(path, parts);
+	if (outResult) {
+		*outResult = loaded;
+	}
+	if (!loaded.ok || parts.empty() || !ecs.registry().valid(body)) {
+		return false;
+	}
+	const rigkit::ecs::CDrawStyle draw = fill(1.f, 1.f, 1.f);
+	const std::string base = ecs.entityName(body).empty() ? "mesh" : ecs.entityName(body);
+	for (size_t i = 0; i < parts.size(); ++i) {
+		const std::string childName = base + "-" + std::to_string(i);
+		auto child = makeMesh(ecs, std::move(parts[i].mesh), draw, childName);
+		applyMaterialMaps(ecs, child, parts[i].material, childName);
+		parentTo(ecs, child, body);
+	}
+	return true;
+}
+
+int resolveModelRefs(rigkit::MEcs& ecs, const std::string& dataDir,
+					 std::vector<std::string>* errors) {
+	// Collect first: attaching spawns entities, which must not run inside a live view.
+	std::vector<std::pair<entt::entity, std::string>> pending;
+	for (auto entity : ecs.view<rigkit::ecs::CAssetRef>()) {
+		const auto& ref = ecs.getComponent<rigkit::ecs::CAssetRef>(entity);
+		if (ref.kind != rigkit::ecs::CAssetRef::Kind::Model || ref.path.empty()) {
+			continue;
+		}
+		std::filesystem::path p(ref.path);
+		if (p.is_relative() && !dataDir.empty()) {
+			p = std::filesystem::path(dataDir) / p;
+		}
+		pending.emplace_back(entity, p.string());
+	}
+	int attached = 0;
+	for (const auto& [entity, path] : pending) {
+		IoResult result;
+		if (attachModel(ecs, entity, path, &result)) {
+			++attached;
+		} else if (errors) {
+			errors->push_back(path + ": " +
+							  (result.error.empty() ? "no mesh parts" : result.error));
+		}
+	}
+	return attached;
+}
+
 } // namespace assimp
 } // namespace rig

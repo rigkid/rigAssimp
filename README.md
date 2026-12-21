@@ -20,6 +20,8 @@ if (rig::assimp::isSupportedPath(path)) { /* drop / open */ }
 
 Triangulates, smooth-normals, tangent space, and bakes node transforms. Fills `texcoords` / `normals` / `tangents` when present. glTF PBR factors and map paths (albedo, normal, metallic-roughness, occlusion, emissive) land on `MaterialFile`; embedded `*N` textures extract beside the model under `.rigkit-assimp/`. Multi-material files become a `CGroup` root with one child mesh per part via `makeMeshFromFile`. Diffuse face colours still fill `CMesh::faceColors` when set. Skipped non-triangle meshes are reported in `IoResult::warning`.
 
+`attachModel(ecs, body, path)` loads a file and parents every part under an existing entity (the body keeps its own pose). After a `.rig` import, `resolveModelRefs(ecs, dataDir)` does that for every `CAssetRef` of kind Model: a relative path resolves against `dataDir`, an absolute path is used as is. Call it once; a second call attaches again.
+
 Default FetchContent importers: OBJ, FBX, glTF, COLLADA, STL, PLY. Prefer a system / vcpkg Assimp when present (`find_package(assimp CONFIG)` / `libassimp-dev`).
 
 ## Opt in

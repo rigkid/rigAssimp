@@ -84,5 +84,26 @@ entt::entity makeMeshFromFile(rigkit::MEcs& ecs, const std::string& path,
 							  const rigkit::ecs::CDrawStyle& style = {},
 							  const std::string& name = {}, IoResult* outResult = nullptr);
 
+/**
+ * @brief Load a model file and make every part a child mesh of an existing entity.
+ * @details @p body keeps its own `CTransform`; each part is a mesh entity under it via
+ * `CRelationship` (`<body name>-0`, ...). Use it when the pose lives on a document
+ * entity and the file is only the shape.
+ * @return True when at least one part was attached (see `outResult`).
+ */
+bool attachModel(rigkit::MEcs& ecs, entt::entity body, const std::string& path,
+				 IoResult* outResult = nullptr);
+
+/**
+ * @brief Attach the model file of every `CAssetRef` (`Kind::Model`) entity.
+ * @details Call once after a `.rig` import. A relative path resolves against
+ * @p dataDir (the document's `data/` folder); an absolute path is used as is.
+ * Calling it twice attaches twice. Does not read formats Assimp cannot (STEP).
+ * @param errors When set, receives one line per file that failed.
+ * @return How many entities received meshes.
+ */
+int resolveModelRefs(rigkit::MEcs& ecs, const std::string& dataDir,
+					 std::vector<std::string>* errors = nullptr);
+
 } // namespace assimp
 } // namespace rig
