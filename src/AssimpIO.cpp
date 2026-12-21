@@ -1,6 +1,8 @@
 #include "AssimpIO.h"
 
 #include "CAssetRef.h"
+#include "CMesh.h"
+#include "CRelationship.h"
 #include "CTransform.h"
 #include "rig/create.h"
 
@@ -13,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 
 namespace rig {
 namespace assimp {
@@ -595,9 +598,14 @@ int resolveModelRefs(rigkit::MEcs& ecs, const std::string& dataDir,
 					 std::vector<std::string>* errors) {
 	// Collect first: attaching spawns entities, which must not run inside a live view.
 	std::vector<std::pair<entt::entity, std::string>> pending;
+	std::unordered_set<entt::entity> dressed;
+	for (auto mesh : ecs.view<rigkit::ecs::CMesh, rigkit::ecs::CRelationship>()) {
+		dressed.insert(ecs.getComponent<rigkit::ecs::CRelationship>(mesh).parent);
+	}
 	for (auto entity : ecs.view<rigkit::ecs::CAssetRef>()) {
 		const auto& ref = ecs.getComponent<rigkit::ecs::CAssetRef>(entity);
-		if (ref.kind != rigkit::ecs::CAssetRef::Kind::Model || ref.path.empty()) {
+		if (ref.kind != rigkit::ecs::CAssetRef::Kind::Model || ref.path.empty() ||
+			dressed.count(entity)) {
 			continue;
 		}
 		std::filesystem::path p(ref.path);

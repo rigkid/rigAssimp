@@ -98,7 +98,8 @@ bool attachModel(rigkit::MEcs& ecs, entt::entity body, const std::string& path,
  * @brief Attach the model file of every `CAssetRef` (`Kind::Model`) entity.
  * @details Call once after a `.rig` import. A relative path resolves against
  * @p dataDir (the document's `data/` folder); an absolute path is used as is.
- * Calling it twice attaches twice. Does not read formats Assimp cannot (STEP).
+ * An entity that already has a mesh child is skipped, so a second call after
+ * another import dresses only the new bodies. Does not read formats Assimp cannot (STEP).
  * @param errors When set, receives one line per file that failed.
  * @return How many entities received meshes.
  */
