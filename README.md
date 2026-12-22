@@ -13,9 +13,9 @@ Optional **Assimp** multi-format load into [rigComponent](https://github.com/rig
 #include "AssimpIO.h"
 
 rigkit::ecs::CMesh mesh;
-auto r = rig::assimp::load("model.fbx", mesh);
-auto e = rig::assimp::makeMeshFromFile(ecs, "model.gltf", rig::fill(1,1,1), "thing");
-if (rig::assimp::isSupportedPath(path)) { /* drop / open */ }
+auto r = rigkit::assimp::load("model.fbx", mesh);
+auto e = rigkit::assimp::makeMeshFromFile(ecs, "model.gltf", rig::fill(1,1,1), "thing");
+if (rigkit::assimp::isSupportedPath(path)) { /* drop / open */ }
 ```
 
 Triangulates, smooth-normals, tangent space, and bakes node transforms. Fills `texcoords` / `normals` / `tangents` when present. glTF PBR factors and map paths (albedo, normal, metallic-roughness, occlusion, emissive) land on `MaterialFile`; embedded `*N` textures extract beside the model under `.rigkit-assimp/`. Multi-material files become a `CGroup` root with one child mesh per part via `makeMeshFromFile`. Diffuse face colours still fill `CMesh::faceColors` when set. Skipped non-triangle meshes are reported in `IoResult::warning`.

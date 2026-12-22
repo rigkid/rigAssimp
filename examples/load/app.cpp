@@ -33,7 +33,7 @@ constexpr glm::vec3 kFills[] = {
 	{0.90f, 0.70f, 0.35f},
 };
 
-void logIo(const char* label, const std::filesystem::path& path, const rig::assimp::IoResult& io) {
+void logIo(const char* label, const std::filesystem::path& path, const rigkit::assimp::IoResult& io) {
 	if (!io.ok) {
 		spdlog::error("[load] {} {}: {}", label, path.string(), io.error);
 		return;
@@ -136,12 +136,12 @@ void LoadApp::setup() {
 	lightData.colorG = 0.96f;
 	lightData.colorB = 0.90f;
 
-	const auto data = std::filesystem::path(AppPaths::getDataDir());
+	const auto data = std::filesystem::path(rigkit::appPaths::getDataDir());
 	const auto stlPath = data / "prism.stl";
 	const auto objPath = data / "cube.obj";
 
-	rig::assimp::IoResult stlIo;
-	auto stl = rig::assimp::makeMeshFromFile(*ecs, stlPath.string(), rig::fill(0.35f, 0.75f, 0.95f),
+	rigkit::assimp::IoResult stlIo;
+	auto stl = rigkit::assimp::makeMeshFromFile(*ecs, stlPath.string(), rig::fill(0.35f, 0.75f, 0.95f),
 											 "assimp-stl", &stlIo);
 	logIo("STL", stlPath, stlIo);
 	if (stl != entt::null) {
@@ -149,8 +149,8 @@ void LoadApp::setup() {
 		m_meshes.push_back(stl);
 	}
 
-	rig::assimp::IoResult objIo;
-	auto obj = rig::assimp::makeMeshFromFile(*ecs, objPath.string(), rig::fill(0.95f, 0.55f, 0.28f),
+	rigkit::assimp::IoResult objIo;
+	auto obj = rigkit::assimp::makeMeshFromFile(*ecs, objPath.string(), rig::fill(0.95f, 0.55f, 0.28f),
 											 "assimp-obj", &objIo);
 	logIo("OBJ", objPath, objIo);
 	if (obj != entt::null) {
@@ -163,7 +163,7 @@ void LoadApp::setup() {
 		glfwSetWindowUserPointer(win, this);
 		glfwSetScrollCallback(win, onScroll);
 		glfwSetDropCallback(win, onDrop);
-		const auto exts = rig::assimp::supportedExtensions();
+		const auto exts = rigkit::assimp::supportedExtensions();
 		std::string list;
 		for (const auto& ext : exts) {
 			if (!list.empty()) {
@@ -207,8 +207,8 @@ void LoadApp::openMeshes(const std::vector<std::string>& paths) {
 			continue;
 		}
 		const auto fill = kFills[i % (sizeof(kFills) / sizeof(kFills[0]))];
-		rig::assimp::IoResult io;
-		auto e = rig::assimp::makeMeshFromFile(
+		rigkit::assimp::IoResult io;
+		auto e = rigkit::assimp::makeMeshFromFile(
 			*ecs, path.string(), rig::fill(fill.x, fill.y, fill.z), path.stem().string(), &io);
 		logIo("open", path, io);
 		if (e == entt::null) {

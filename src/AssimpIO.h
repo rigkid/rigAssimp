@@ -15,7 +15,7 @@
 #include "CMesh.h"
 #include "CRenderMaterial.h"
 
-namespace rig {
+namespace rigkit {
 namespace assimp {
 
 struct IoResult {
@@ -107,4 +107,4 @@ int resolveModelRefs(rigkit::MEcs& ecs, const std::string& dataDir,
 					 std::vector<std::string>* errors = nullptr);
 
 } // namespace assimp
-} // namespace rig
+} // namespace rigkit

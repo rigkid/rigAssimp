@@ -17,7 +17,7 @@
 #include <fstream>
 #include <unordered_set>
 
-namespace rig {
+namespace rigkit {
 namespace assimp {
 namespace {
 
@@ -551,11 +551,11 @@ entt::entity makeMeshFromFile(rigkit::MEcs& ecs, const std::string& path,
 
 	rigkit::ecs::CDrawStyle draw = style;
 	if (!draw.hasFill && !draw.hasStroke) {
-		draw = fill(1.f, 1.f, 1.f);
+		draw = rig::fill(1.f, 1.f, 1.f);
 	}
 
 	auto spawnOne = [&](MeshPart& part, const std::string& entityName) {
-		auto e = makeMesh(ecs, std::move(part.mesh), draw, entityName);
+		auto e = rig::makeMesh(ecs, std::move(part.mesh), draw, entityName);
 		applyMaterialMaps(ecs, e, part.material, entityName);
 		return e;
 	};
@@ -564,11 +564,11 @@ entt::entity makeMeshFromFile(rigkit::MEcs& ecs, const std::string& path,
 		return spawnOne(parts[0], name);
 	}
 
-	auto root = makeGroup(ecs, {0.f, 0.f, 0.f}, name.empty() ? "mesh" : name);
+	auto root = rig::makeGroup(ecs, {0.f, 0.f, 0.f}, name.empty() ? "mesh" : name);
 	for (size_t i = 0; i < parts.size(); ++i) {
 		const std::string childName = (name.empty() ? "mesh" : name) + "-" + std::to_string(i);
 		auto child = spawnOne(parts[i], childName);
-		parentTo(ecs, child, root);
+		rig::parentTo(ecs, child, root);
 	}
 	return root;
 }
@@ -583,13 +583,13 @@ bool attachModel(rigkit::MEcs& ecs, entt::entity body, const std::string& path,
 	if (!loaded.ok || parts.empty() || !ecs.registry().valid(body)) {
 		return false;
 	}
-	const rigkit::ecs::CDrawStyle draw = fill(1.f, 1.f, 1.f);
+	const rigkit::ecs::CDrawStyle draw = rig::fill(1.f, 1.f, 1.f);
 	const std::string base = ecs.entityName(body).empty() ? "mesh" : ecs.entityName(body);
 	for (size_t i = 0; i < parts.size(); ++i) {
 		const std::string childName = base + "-" + std::to_string(i);
-		auto child = makeMesh(ecs, std::move(parts[i].mesh), draw, childName);
+		auto child = rig::makeMesh(ecs, std::move(parts[i].mesh), draw, childName);
 		applyMaterialMaps(ecs, child, parts[i].material, childName);
-		parentTo(ecs, child, body);
+		rig::parentTo(ecs, child, body);
 	}
 	return true;
 }
@@ -628,4 +628,4 @@ int resolveModelRefs(rigkit::MEcs& ecs, const std::string& dataDir,
 }
 
 } // namespace assimp
-} // namespace rig
+} // namespace rigkit
